@@ -882,8 +882,8 @@ function adminCloseJob(name, round, dateISO) {
   // ชั่วโมง 00–23
   let hOpts = '';
   for (let i = 0; i < 24; i++) { const v = String(i).padStart(2,'0'); hOpts += `<option value="${v}">${v}</option>`; }
-  // นาที ทุก 5 นาที + เพิ่มนาทีของ schedule ถ้าไม่อยู่ในชุด
-  const mins = ['00','05','10','15','20','25','30','35','40','45','50','55'];
+  // นาที ทุก 5 นาที + 59 (ไว้ปิดท้ายวันกรณีงานข้ามคืน) + เพิ่มนาทีของ schedule ถ้าไม่อยู่ในชุด
+  const mins = ['00','05','10','15','20','25','30','35','40','45','50','55','59'];
   if (!mins.includes(mm)) mins.push(mm);
   mins.sort();
   const mOpts = mins.map(v => `<option value="${v}">${v}</option>`).join('');
