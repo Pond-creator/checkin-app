@@ -510,6 +510,15 @@ body { font-family: 'Sarabun', sans-serif; background: #f0f2f5; min-height: 100v
   </div>
 </div>
 
+<script src="auth.js?v=1"></script>
+<script>
+// auth.js โหลดไม่ขึ้น (เน็ตหลุด) → โหลดหน้าใหม่เอง 1 ครั้ง ถ้ายังไม่ได้ให้บอกผู้ใช้
+try {
+  if (window.CKAuth) sessionStorage.removeItem('ckReload');
+  else if (!sessionStorage.getItem('ckReload')) { sessionStorage.setItem('ckReload', '1'); location.reload(); }
+  else { sessionStorage.removeItem('ckReload'); alert('โหลดหน้าไม่ครบ กรุณาตรวจอินเทอร์เน็ตแล้วรีเฟรชอีกครั้ง'); }
+} catch(e) {}
+</script>
 <script>
 var SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxst_UC3w1zJJ_1gc3aBthvRnEhYbdX76E0z7hDV8nWEKh2tVlWV2YEpQMiCVzMOhuv/exec';
 var API_TOKEN  = 'FLO-ckn-8Kq2Wm7Zx4Rp9Nv3Ts6Yb1Ha'; // 🔐 ต้องตรงกับ GAS
@@ -522,7 +531,15 @@ var store = {
 };
 
 // ── fetch + auto-retry (กัน GAS cold start ตอบช้า/ตอบ HTML) ─
-async function fetchJSON(url, tries = 4) {
+async function fetchJSON(url, tries) {
+  const plain = url;
+  url = await CKAuth.addTo(plain);
+  let j = await fetchJSONRaw(url, tries);
+  if (j && j.error === 'login_required') j = await fetchJSONRaw(await CKAuth.addTo(plain, true), tries);
+  if (j && j.error === 'login_required') throw new Error('กรุณาออกจากระบบ แล้วล็อกอินใหม่');
+  return j;
+}
+async function fetchJSONRaw(url, tries = 4) {
   url += (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(API_TOKEN);
   let lastErr;
   const BACKOFF = [1200, 2500, 5000];   // รอนานขึ้นทีละรอบ ให้ Google หายอาการเอง
@@ -899,7 +916,7 @@ function showPane(name) {
 }
 
 // ── ตัวเลข % ตอนส่งข้อมูล ──
-// อ่านคำตอบจากเซิร์ฟเวอร์ไม่ได้ (no-cors) จึงรู้ % จริงไม่ได้
+// ไม่มีทางรู้ % จริงระหว่างส่ง (รู้แค่ตอนเซิร์ฟเวอร์ตอบกลับ)
 // จึงให้ไต่ขึ้นแล้วช้าลง ค้างไว้ที่ 95% จะขึ้น 100% ต่อเมื่อส่งเสร็จจริงเท่านั้น
 var sendPct = 0, sendTimer = null;
 function setPct(v) { var el = document.getElementById('send-pct'); if (el) el.textContent = Math.floor(v) + '%'; }
@@ -1024,6 +1041,17 @@ function showConfirm() {
 function backToGps() { stopStream(); clearInterval(ovTimer); setStep(0); showPane('gps'); }
 function backToCam() { showCam(); }
 
+// เซิร์ฟเวอร์ไม่ได้ยืนยันว่าบันทึกแล้ว — ห้ามขึ้น "สำเร็จ"
+function showNotConfirmed(sent, key) {
+  const fail = sent.state === 'fail';
+  if (fail) store.set(key, '');   // ไม่ได้บันทึกแน่นอน → ปลดล็อกให้กดใหม่ได้
+  renderRounds();
+  document.getElementById('m-success-icon').textContent  = fail ? '❌' : '⚠️';
+  document.getElementById('m-success-title').textContent = fail ? 'ยังไม่ได้บันทึก' : 'ส่งแล้ว แต่ยังยืนยันไม่ได้';
+  document.getElementById('m-success-sub').textContent   = fail ? sent.reason : 'ดูในกลุ่ม LINE ว่าขึ้นแล้วหรือยัง ถ้าไม่ขึ้น กรุณาแจ้งแอดมิน';
+  showPane('success');
+}
+
 // Submit check-in
 async function submit() {
   showPane('loading');
@@ -1042,7 +1070,8 @@ async function submit() {
   };
   if (gps) store.set('gps_ci_' + todayKey() + '_' + r.start, JSON.stringify({ lat: gps.lat, lng: gps.lng }));
   store.set(doneKey(r), ts);   // จดลงมือถือก่อนยิงเน็ต (30/09/2569) — ถ้าหน้าตายระหว่างรอ (สลับแอป/จอดับ) จะไม่ลืมว่าเช็กแล้ว
-  try { await fetch(SCRIPT_URL, { method:'POST', mode:'no-cors', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) }); } catch(e) {}
+  const sent = await CKAuth.post(payload);
+  if (sent.state !== 'ok') { showNotConfirmed(sent, doneKey(r)); return; }
   renderRounds();
   document.getElementById('m-success-icon').textContent  = '✅';
   document.getElementById('m-success-title').textContent = 'Check-In สำเร็จ!';
@@ -1089,14 +1118,10 @@ async function submitCheckout() {
   }
 
   store.set(checkoutKey(r), ts);   // จดลงมือถือก่อนยิงเน็ต (30/09/2569) — ถ้าหน้าตายระหว่างรอ (สลับแอป/จอดับ) จะไม่ลืมว่าเช็กแล้ว
-  try {
-    await fetch(SCRIPT_URL, {
-      method:'POST', mode:'no-cors', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ token:API_TOKEN, action:'checkout', name:MY_NAME, branch:br, round:r.name,
-        date, checkoutTime:ts, photo: photo||'',
-        checkoutLat, checkoutLng, checkoutGeofenceAlert })
-    });
-  } catch(e) {}
+  const sent = await CKAuth.post({ token:API_TOKEN, action:'checkout', name:MY_NAME, branch:br, round:r.name,
+    date, checkoutTime:ts, photo: photo||'',
+    checkoutLat, checkoutLng, checkoutGeofenceAlert });
+  if (sent.state !== 'ok') { checkoutIdx = null; showNotConfirmed(sent, checkoutKey(r)); return; }
 
   renderRounds();
   document.getElementById('m-success-icon').textContent  = '🏁';
@@ -1333,12 +1358,12 @@ if ('serviceWorker' in navigator) {
 
     var btn = document.querySelector('#leave-modal-bg .ex-actions button:last-child');
     if (btn) { btn.disabled = true; btn.textContent = 'กำลังส่ง...'; }
-    try {
-      await fetch(SCRIPT_URL, { method:'POST', mode:'no-cors', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
-    } catch(e) {}
+    var sent = await CKAuth.post(payload);
     if (btn) { btn.disabled = false; btn.textContent = '✅ ส่งข้อมูล'; }
+    if (sent.state === 'fail') { alert('❌ ยังไม่ได้บันทึก\n' + sent.reason); return; }
     closeLeaveModal();
     setTimeout(loadMyLeaves, 1200);
+    if (sent.state === 'unsure') { alert('⚠️ ส่งแล้ว แต่ยังยืนยันไม่ได้\nดูในกลุ่ม LINE ว่าขึ้นแล้วหรือยัง ถ้าไม่ขึ้น กรุณาแจ้งแอดมิน'); return; }
     alert('✅ ส่งข้อมูลเรียบร้อย\n' + type + ' • ' + leaveDate + (leaveMode==='part' ? (' • ' + startTime + '-' + endTime + ' (' + hours + ' ชม.)') : ' • ทั้งวัน'));
   }
 

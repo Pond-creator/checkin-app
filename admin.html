@@ -427,6 +427,15 @@ tr:hover td { background:#f6f8fa; }
   <div class="loading-box"><div class="spinner"></div><div style="margin-top:10px;font-size:14px;color:#57606a;">กำลังโหลด...</div><div id="load-pct" style="margin-top:6px;font-size:26px;font-weight:800;color:#1f6feb;letter-spacing:.5px;">0%</div></div>
 </div>
 
+<script src="auth.js?v=1"></script>
+<script>
+// auth.js โหลดไม่ขึ้น (เน็ตหลุด) → โหลดหน้าใหม่เอง 1 ครั้ง ถ้ายังไม่ได้ให้บอกผู้ใช้
+try {
+  if (window.CKAuth) sessionStorage.removeItem('ckReload');
+  else if (!sessionStorage.getItem('ckReload')) { sessionStorage.setItem('ckReload', '1'); location.reload(); }
+  else { sessionStorage.removeItem('ckReload'); alert('โหลดหน้าไม่ครบ กรุณาตรวจอินเทอร์เน็ตแล้วรีเฟรชอีกครั้ง'); }
+} catch(e) {}
+</script>
 <script>
 // ── Auth ───────────────────────────────────────────
 var mem = {};
@@ -501,7 +510,15 @@ function fmtDate(d)  { return d.getFullYear()+'-'+String(d.getMonth()+1).padStar
 function todayStr()  { return fmtDate(new Date()); }
 
 // ── fetch + auto-retry (กัน GAS cold start ตอบช้า/ตอบ HTML) ─
-async function fetchJSON(url, tries = 4) {
+async function fetchJSON(url, tries) {
+  const plain = url;
+  url = await CKAuth.addTo(plain);
+  let j = await fetchJSONRaw(url, tries);
+  if (j && j.error === 'login_required') j = await fetchJSONRaw(await CKAuth.addTo(plain, true), tries);
+  if (j && j.error === 'login_required') throw new Error('กรุณาออกจากระบบ แล้วล็อกอินใหม่');
+  return j;
+}
+async function fetchJSONRaw(url, tries = 4) {
   url += (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(API_TOKEN);
   let lastErr;
   const BACKOFF = [1200, 2500, 5000];   // รอนานขึ้นทีละรอบ ให้ Google หายอาการเอง

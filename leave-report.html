@@ -97,6 +97,15 @@ tr:nth-child(even) { background: #fafbfc; }
   <img id="lightbox-img" src="">
 </div>
 
+<script src="auth.js?v=1"></script>
+<script>
+// auth.js โหลดไม่ขึ้น (เน็ตหลุด) → โหลดหน้าใหม่เอง 1 ครั้ง ถ้ายังไม่ได้ให้บอกผู้ใช้
+try {
+  if (window.CKAuth) sessionStorage.removeItem('ckReload');
+  else if (!sessionStorage.getItem('ckReload')) { sessionStorage.setItem('ckReload', '1'); location.reload(); }
+  else { sessionStorage.removeItem('ckReload'); alert('โหลดหน้าไม่ครบ กรุณาตรวจอินเทอร์เน็ตแล้วรีเฟรชอีกครั้ง'); }
+} catch(e) {}
+</script>
 <script>
 // ══════════════════════════════════════════════════════════════
 // หน้ารายงานการลา — แยกไฟล์ต่างหาก ไม่แชร์ตัวแปร/สคริปต์กับ
@@ -123,6 +132,14 @@ function logout() { store.set('session',''); location.href = 'index.html'; }
 function showLoad(v) { document.getElementById('loading').classList.toggle('show', v); }
 
 async function fetchJSON(url, tries) {
+  const plain = url;
+  url = await CKAuth.addTo(plain);
+  let j = await fetchJSONRaw(url, tries);
+  if (j && j.error === 'login_required') j = await fetchJSONRaw(await CKAuth.addTo(plain, true), tries);
+  if (j && j.error === 'login_required') throw new Error('กรุณาออกจากระบบ แล้วล็อกอินใหม่');
+  return j;
+}
+async function fetchJSONRaw(url, tries) {
   tries = tries || 3;
   url += (url.indexOf('?') > -1 ? '&' : '?') + 'token=' + encodeURIComponent(API_TOKEN);
   var lastErr;
